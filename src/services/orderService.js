@@ -1,6 +1,15 @@
 const { v4: uuidv4 } = require('uuid');
 const db = require('../database');
 
+// Thrown from inside the order transaction so the route can answer 400 STOCK_INSUFFICIENT
+class StockInsufficientError extends Error {
+  constructor(productNames) {
+    super(`以下商品庫存不足：${productNames.join(', ')}`);
+    this.name = 'StockInsufficientError';
+    this.productNames = productNames;
+  }
+}
+
 function generateOrderNo() {
   // Use Taipei date so the order number matches ECPay MerchantTradeDate
   const dateStr = new Date()
@@ -26,11 +35,15 @@ function findOrderForUser(orderId, userId) {
   return db.prepare('SELECT * FROM orders WHERE id = ? AND user_id = ?').get(orderId, userId);
 }
 
+function findOrderByMerchantTradeNo(merchantTradeNo) {
+  return db.prepare('SELECT * FROM orders WHERE merchant_trade_no = ?').get(merchantTradeNo);
+}
+
 function listOrdersForUser(userId) {
   return db.prepare(
     `SELECT id, order_no, subtotal, shipping_fee, shipping_method,
             is_remote_area, is_express, total_amount, status, created_at
-     FROM orders WHERE user_id = ? ORDER BY created_at DESC`
+     FROM orders WHERE user_id = ? ORDER BY created_at DESC, id DESC`
   ).all(userId);
 }
 
@@ -63,6 +76,7 @@ function findInsufficientItems(cartItems) {
  * Create an order from the member's cart in one transaction:
  * insert order → snapshot items → deduct stock → clear cart.
  * Amounts must already be calculated by the caller.
+ * Throws StockInsufficientError (and rolls back) when stock no longer covers the cart.
  */
 function createOrderFromCart({ userId, recipient, delivery, cartItems, subtotal, shipping }) {
   const orderId = uuidv4();
@@ -80,10 +94,16 @@ function createOrderFromCart({ userId, recipient, delivery, cartItems, subtotal,
     `INSERT INTO order_items (id, order_id, product_id, product_name, product_price, quantity)
      VALUES (?, ?, ?, ?, ?, ?)`
   );
-  const updateStock = db.prepare('UPDATE products SET stock = stock - ? WHERE id = ?');
+  // The stock guard makes check-and-deduct a single atomic statement
+  const updateStock = db.prepare('UPDATE products SET stock = stock - ? WHERE id = ? AND stock >= ?');
   const clearCart = db.prepare('DELETE FROM cart_items WHERE user_id = ?');
 
   db.transaction(() => {
+    const insufficientItems = findInsufficientItems(getCheckoutItems(userId));
+    if (insufficientItems.length > 0) {
+      throw new StockInsufficientError(insufficientItems.map(item => item.product_name));
+    }
+
     insertOrder.run(
       orderId,
       orderNo,
@@ -102,7 +122,10 @@ function createOrderFromCart({ userId, recipient, delivery, cartItems, subtotal,
 
     for (const item of cartItems) {
       insertItem.run(uuidv4(), orderId, item.product_id, item.product_name, item.product_price, item.quantity);
-      updateStock.run(item.quantity, item.product_id);
+      const deducted = updateStock.run(item.quantity, item.product_id, item.quantity);
+      if (deducted.changes === 0) {
+        throw new StockInsufficientError([item.product_name]);
+      }
     }
 
     clearCart.run(userId);
@@ -111,15 +134,41 @@ function createOrderFromCart({ userId, recipient, delivery, cartItems, subtotal,
   return orderId;
 }
 
+/**
+ * Move a pending order to a final unpaid status and put the snapshotted
+ * quantities back into stock, in one transaction.
+ * Returns false when the order is no longer pending (already handled).
+ */
+function failOrderAndRestoreStock(orderId, status = 'failed') {
+  const updateStatus = db.prepare("UPDATE orders SET status = ? WHERE id = ? AND status = 'pending'");
+  const restoreStock = db.prepare('UPDATE products SET stock = stock + ? WHERE id = ?');
+  const items = db.prepare('SELECT product_id, quantity FROM order_items WHERE order_id = ?');
+
+  return db.transaction(() => {
+    if (updateStatus.run(status, orderId).changes === 0) {
+      return false;
+    }
+
+    for (const item of items.all(orderId)) {
+      restoreStock.run(item.quantity, item.product_id);
+    }
+
+    return true;
+  })();
+}
+
 module.exports = {
+  StockInsufficientError,
   generateOrderNo,
   serializeOrder,
   findOrderById,
   findOrderForUser,
+  findOrderByMerchantTradeNo,
   listOrdersForUser,
   getOrderItems,
   getOrderItemSummaries,
   getCheckoutItems,
   findInsufficientItems,
-  createOrderFromCart
+  createOrderFromCart,
+  failOrderAndRestoreStock
 };

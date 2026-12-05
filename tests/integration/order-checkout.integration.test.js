@@ -314,8 +314,20 @@ describe('Order checkout integration flow', () => {
   });
 
   it('builds a valid ECPay staging form with the persisted order total', async () => {
-    const { order } = await createPendingOrder(primaryProduct, 'ecpay-form@example.com');
-    const response = await request(app).get(`/ecpay/payment/${order.id}`);
+    const { token, order } = await createPendingOrder(primaryProduct, 'ecpay-form@example.com');
+
+    const anonymous = await request(app).get(`/ecpay/payment/${order.id}`);
+    expect(anonymous.status).toBe(401);
+
+    const stranger = await registerMember('ecpay-form-stranger@example.com');
+    const strangerResponse = await request(app)
+      .get(`/ecpay/payment/${order.id}`)
+      .set('Authorization', `Bearer ${stranger.token}`);
+    expect(strangerResponse.status).toBe(404);
+
+    const response = await request(app)
+      .get(`/ecpay/payment/${order.id}`)
+      .set('Authorization', `Bearer ${token}`);
 
     expect(response.status).toBe(200);
     expect(response.type).toBe('text/html');
@@ -432,7 +444,9 @@ describe('Order checkout integration flow', () => {
         MerchantTradeNo: merchantTradeNo,
         TradeAmt: '1',
         TradeStatus: '1'
-      })
+      }),
+      // Correct order and amount, but no CheckMacValue at all
+      `MerchantID=${ECPAY_CONFIG.merchantId}&MerchantTradeNo=${merchantTradeNo}&TradeAmt=${order.total_amount}&TradeStatus=1`
     ];
 
     for (const body of forgedResponses) {
@@ -451,5 +465,52 @@ describe('Order checkout integration flow', () => {
       expect(response.body.error).toBe('ECPAY_QUERY_ERROR');
       expect(db.prepare('SELECT status FROM orders WHERE id = ?').get(order.id).status).toBe('pending');
     }
+  });
+
+  it('restores the deducted stock when the payment fails', async () => {
+    const { token, order } = await createPendingOrder(primaryProduct, 'payment-failed@example.com');
+    expect(db.prepare('SELECT stock FROM products WHERE id = ?').get(primaryProduct.id).stock).toBe(8);
+
+    const response = await request(app)
+      .patch(`/api/orders/${order.id}/pay`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ action: 'fail' });
+
+    expectEnvelope(response, 200);
+    expect(response.body.data.status).toBe('failed');
+    expect(db.prepare('SELECT stock FROM products WHERE id = ?').get(primaryProduct.id).stock).toBe(10);
+  });
+
+  it('marks the order paid from a signed ECPay notify callback and rejects a forged one', async () => {
+    const { order } = await createPendingOrder(primaryProduct, 'ecpay-notify@example.com');
+    const merchantTradeNo = order.order_no.replace(/-/g, '');
+    const notifyParams = {
+      MerchantID: ECPAY_CONFIG.merchantId,
+      MerchantTradeNo: merchantTradeNo,
+      RtnCode: '1',
+      RtnMsg: 'Succeeded',
+      TradeAmt: String(order.total_amount),
+      PaymentType: 'ATM_LAND'
+    };
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    const forged = await request(app)
+      .post('/ecpay/notify')
+      .type('form')
+      .send({ ...notifyParams, CheckMacValue: '0'.repeat(64) });
+
+    expect(forged.text).toBe('0|CheckMacValue error');
+    expect(db.prepare('SELECT status FROM orders WHERE id = ?').get(order.id).status).toBe('pending');
+
+    const notified = await request(app)
+      .post('/ecpay/notify')
+      .type('form')
+      .send({
+        ...notifyParams,
+        CheckMacValue: generateCheckMacValue(notifyParams, ECPAY_CONFIG.hashKey, ECPAY_CONFIG.hashIV)
+      });
+
+    expect(notified.text).toBe('1|OK');
+    expect(db.prepare('SELECT status FROM orders WHERE id = ?').get(order.id).status).toBe('paid');
   });
 });

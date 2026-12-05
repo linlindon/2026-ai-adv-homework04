@@ -45,6 +45,15 @@ createApp({
       }
     }
 
+    async function goToPayment() {
+      if (!order.value) return;
+      try {
+        await submitEcpayPayment(order.value.id);
+      } catch (e) {
+        Notification.show(e?.data?.message || '無法前往付款頁面', 'error');
+      }
+    }
+
     onMounted(async function () {
       try {
         const res = await apiFetch('/api/orders/' + orderId);
@@ -60,6 +69,6 @@ createApp({
       }
     });
 
-    return { order, loading, paying, paymentResult, statusMap, paymentMessages, checkPayment, formatDate };
+    return { order, loading, paying, paymentResult, statusMap, paymentMessages, checkPayment, goToPayment, formatDate };
   }
 }).mount('#app');

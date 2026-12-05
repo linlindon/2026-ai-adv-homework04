@@ -110,6 +110,30 @@ describe('Cart API', () => {
     }
   });
 
+  it('should reject non-positive or fractional quantity on update', async () => {
+    const added = await request(app)
+      .post('/api/cart')
+      .set('X-Session-Id', sessionId)
+      .send({ productId, quantity: 2 });
+    const itemId = added.body.data.id;
+    const originalQuantity = added.body.data.quantity;
+
+    for (const quantity of [0, -1, null, 1.5]) {
+      const res = await request(app)
+        .patch(`/api/cart/${itemId}`)
+        .set('X-Session-Id', sessionId)
+        .send({ quantity });
+
+      expect(res.status).toBe(400);
+      expect(res.body).toHaveProperty('data', null);
+      expect(res.body).toHaveProperty('error', 'VALIDATION_ERROR');
+    }
+
+    const cartRes = await request(app).get('/api/cart').set('X-Session-Id', sessionId);
+    const item = cartRes.body.data.items.find(cartItem => cartItem.id === itemId);
+    expect(item).toHaveProperty('quantity', originalQuantity);
+  });
+
   it('should merge the guest cart into the member cart on login', async () => {
     const guestSessionId = 'merge-login-' + Date.now();
     const email = `merge-${Date.now()}@example.com`;

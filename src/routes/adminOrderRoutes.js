@@ -103,7 +103,7 @@ router.get('/', (req, res) => {
     params.push(status);
   }
 
-  querySql += ' ORDER BY created_at DESC LIMIT ? OFFSET ?';
+  querySql += ' ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?';
 
   const total = db.prepare(countSql).get(...params).count;
   const orders = db.prepare(querySql).all(...params, limit, offset);

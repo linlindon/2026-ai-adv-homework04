@@ -1,9 +1,9 @@
 const express = require('express');
-const db = require('../database');
 const authMiddleware = require('../middleware/authMiddleware');
 const { queryTradeInfo } = require('../utils/ecpay');
 const { SHIPPING_METHODS, calculateShipping } = require('../utils/shipping');
 const {
+  StockInsufficientError,
   serializeOrder,
   findOrderById,
   findOrderForUser,
@@ -11,8 +11,8 @@ const {
   getOrderItems,
   getOrderItemSummaries,
   getCheckoutItems,
-  findInsufficientItems,
-  createOrderFromCart
+  createOrderFromCart,
+  failOrderAndRestoreStock
 } = require('../services/orderService');
 const { isTradePaid, markOrderPaid } = require('../services/paymentService');
 const { isNonEmptyString } = require('../utils/validators');
@@ -164,16 +164,6 @@ router.post('/', (req, res) => {
     });
   }
 
-  const insufficientItems = findInsufficientItems(cartItems);
-  if (insufficientItems.length > 0) {
-    const names = insufficientItems.map(i => i.product_name).join(', ');
-    return res.status(400).json({
-      data: null,
-      error: 'STOCK_INSUFFICIENT',
-      message: `以下商品庫存不足：${names}`
-    });
-  }
-
   // Calculate the subtotal and server-authoritative shipping fee.
   const subtotal = cartItems.reduce(
     (sum, item) => sum + item.product_price * item.quantity, 0
@@ -185,14 +175,26 @@ router.post('/', (req, res) => {
     isExpress
   });
 
-  const orderId = createOrderFromCart({
-    userId,
-    recipient: { name: recipientName, email: recipientEmail, address: recipientAddress },
-    delivery: { method: shippingMethod, isRemoteArea, isExpress },
-    cartItems,
-    subtotal,
-    shipping
-  });
+  let orderId;
+  try {
+    orderId = createOrderFromCart({
+      userId,
+      recipient: { name: recipientName, email: recipientEmail, address: recipientAddress },
+      delivery: { method: shippingMethod, isRemoteArea, isExpress },
+      cartItems,
+      subtotal,
+      shipping
+    });
+  } catch (err) {
+    if (err instanceof StockInsufficientError) {
+      return res.status(400).json({
+        data: null,
+        error: 'STOCK_INSUFFICIENT',
+        message: err.message
+      });
+    }
+    throw err;
+  }
 
   const order = findOrderById(orderId);
   const orderItems = getOrderItemSummaries(orderId);
@@ -348,7 +350,7 @@ router.get('/', (req, res) => {
  *         description: 訂單不存在
  */
 router.get('/:id', (req, res) => {
-  const order = findOrderById(req.params.id);
+  const order = findOrderForUser(req.params.id, req.user.userId);
 
   if (!order) {
     return res.status(404).json({ data: null, error: 'NOT_FOUND', message: '訂單不存在' });
@@ -434,8 +436,7 @@ router.patch('/:id/pay', testEnvOnly, (req, res) => {
   const { action } = req.body;
   const userId = req.user.userId;
 
-  const actionMap = { success: 'paid', fail: 'failed' };
-  if (!action || !actionMap[action]) {
+  if (action !== 'success' && action !== 'fail') {
     return res.status(400).json({
       data: null,
       error: 'VALIDATION_ERROR',
@@ -456,8 +457,11 @@ router.patch('/:id/pay', testEnvOnly, (req, res) => {
     });
   }
 
-  const newStatus = actionMap[action];
-  db.prepare("UPDATE orders SET status = ? WHERE id = ? AND status = 'pending'").run(newStatus, order.id);
+  if (action === 'success') {
+    markOrderPaid(order.id);
+  } else {
+    failOrderAndRestoreStock(order.id);
+  }
 
   const updated = findOrderById(order.id);
   const items = getOrderItems(order.id);

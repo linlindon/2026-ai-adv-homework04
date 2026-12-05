@@ -1,9 +1,17 @@
 const crypto = require('crypto');
 
+// No fallbacks: the published staging keys must never be used by accident.
+const missingEnv = ['ECPAY_MERCHANT_ID', 'ECPAY_HASH_KEY', 'ECPAY_HASH_IV']
+  .filter((name) => !process.env[name]);
+
+if (missingEnv.length > 0) {
+  throw new Error(`缺少綠界環境變數：${missingEnv.join(', ')}`);
+}
+
 const ECPAY_CONFIG = {
-  merchantId: process.env.ECPAY_MERCHANT_ID || '3002607',
-  hashKey: process.env.ECPAY_HASH_KEY || 'pwFHCqoQZGmho4w6',
-  hashIV: process.env.ECPAY_HASH_IV || 'EkRm7iFT261dpevs',
+  merchantId: process.env.ECPAY_MERCHANT_ID,
+  hashKey: process.env.ECPAY_HASH_KEY,
+  hashIV: process.env.ECPAY_HASH_IV,
   isStaging: (process.env.ECPAY_ENV || 'staging') !== 'production',
 };
 

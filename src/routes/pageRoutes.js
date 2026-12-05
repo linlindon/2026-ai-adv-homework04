@@ -1,6 +1,12 @@
 const express = require('express');
-const { buildAioFormHtml } = require('../utils/ecpay');
-const { findOrderById, getOrderItemSummaries } = require('../services/orderService');
+const authMiddleware = require('../middleware/authMiddleware');
+const { buildAioFormHtml, verifyCheckMacValue, ECPAY_CONFIG } = require('../utils/ecpay');
+const {
+  findOrderForUser,
+  findOrderByMerchantTradeNo,
+  getOrderItemSummaries
+} = require('../services/orderService');
+const { markOrderPaid } = require('../services/paymentService');
 const router = express.Router();
 
 // Helper to render with front layout
@@ -57,9 +63,10 @@ router.get('/orders/:id', function (req, res) {
   });
 });
 
-// ECPay payment form page
-router.get('/ecpay/payment/:orderId', function (req, res) {
-  const order = findOrderById(req.params.orderId);
+// ECPay payment form page. Fetched by public/js/api.js with the member token,
+// because the form exposes the order total, items and MerchantTradeNo.
+router.get('/ecpay/payment/:orderId', authMiddleware, function (req, res) {
+  const order = findOrderForUser(req.params.orderId, req.user.userId);
   if (!order) {
     return res.status(404).send('訂單不存在');
   }
@@ -69,6 +76,34 @@ router.get('/ecpay/payment/:orderId', function (req, res) {
   const items = getOrderItemSummaries(order.id);
   const html = buildAioFormHtml(order, items);
   res.type('text/html').send(html);
+});
+
+// ECPay server-to-server payment result callback (ReturnURL).
+// ECPay keeps retrying until it receives "1|OK".
+router.post('/ecpay/notify', function (req, res) {
+  const params = req.body || {};
+
+  if (!verifyCheckMacValue(params, ECPAY_CONFIG.hashKey, ECPAY_CONFIG.hashIV)) {
+    console.error('[ECPay] notify CheckMacValue mismatch');
+    return res.type('text/plain').send('0|CheckMacValue error');
+  }
+
+  const order = findOrderByMerchantTradeNo(params.MerchantTradeNo);
+  if (!order) {
+    console.error('[ECPay] notify unknown MerchantTradeNo:', params.MerchantTradeNo);
+    return res.type('text/plain').send('0|order not found');
+  }
+
+  // RtnCode 1 is the only paid result; other codes (e.g. ATM code issued) are just acknowledged
+  if (params.RtnCode === '1') {
+    if (Number(params.TradeAmt) !== order.total_amount) {
+      console.error('[ECPay] notify TradeAmt mismatch for order', order.id);
+      return res.type('text/plain').send('0|TradeAmt mismatch');
+    }
+    markOrderPaid(order.id);
+  }
+
+  res.type('text/plain').send('1|OK');
 });
 
 // Admin pages

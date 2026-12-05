@@ -91,12 +91,12 @@
       >
         {{ paying ? '查詢中...' : '查詢付款狀態' }}
       </button>
-      <a
-        :href="'/ecpay/payment/' + order.id"
+      <button
+        @click="goToPayment"
         class="inline-block bg-rose-primary text-white px-8 py-3 rounded-full text-sm font-medium hover:bg-rose-dark transition-colors text-center"
       >
         前往付款
-      </a>
+      </button>
     </div>
   </template>
 </div>

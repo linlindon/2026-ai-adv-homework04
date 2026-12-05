@@ -139,6 +139,18 @@ describe('Orders API', () => {
     expect(res.body).toHaveProperty('error');
   });
 
+  it('should not return another member order detail', async () => {
+    const other = await registerUser();
+
+    const res = await request(app)
+      .get(`/api/orders/${orderId}`)
+      .set('Authorization', `Bearer ${other.token}`);
+
+    expect(res.status).toBe(404);
+    expect(res.body).toHaveProperty('data', null);
+    expect(res.body).toHaveProperty('error', 'NOT_FOUND');
+  });
+
   it('should reject non-string recipient fields', async () => {
     const res = await request(app)
       .post('/api/orders')
