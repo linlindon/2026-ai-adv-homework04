@@ -5,6 +5,7 @@
 ## [Unreleased]
 
 ### Added
+- `GET /api/orders` 支援 `status` 篩選與 `page`、`limit` 分頁（預設 10、最大 50），回應新增 `data.pagination`；不合法參數回 400。「我的訂單」頁改以 `limit=50` 取得，避免只顯示前 10 筆
 - 結帳優惠碼：新增 `src/utils/coupon.js`（FLOWER100、SPRING10、SUMMER50 已失效）；`POST /api/orders` 接受選填 `couponCode`，訂單新增 `coupon_code`、`discount` 欄位，回應與 `GET /api/orders/:id` 皆回傳；無效優惠碼回 400 `INVALID_COUPON`
 
 ### Fixed
