@@ -39,12 +39,22 @@ function findOrderByMerchantTradeNo(merchantTradeNo) {
   return db.prepare('SELECT * FROM orders WHERE merchant_trade_no = ?').get(merchantTradeNo);
 }
 
-function listOrdersForUser(userId) {
-  return db.prepare(
+/**
+ * List a member's orders, newest first, with optional status filter and paging.
+ * Returns { orders, total } where total counts all matches before paging.
+ */
+function listOrdersForUser(userId, { status, limit, offset } = {}) {
+  const where = status ? 'WHERE user_id = ? AND status = ?' : 'WHERE user_id = ?';
+  const params = status ? [userId, status] : [userId];
+
+  const total = db.prepare(`SELECT COUNT(*) AS count FROM orders ${where}`).get(...params).count;
+  const orders = db.prepare(
     `SELECT id, order_no, subtotal, discount, coupon_code, shipping_fee, shipping_method,
             is_remote_area, is_express, total_amount, status, created_at
-     FROM orders WHERE user_id = ? ORDER BY created_at DESC, id DESC`
-  ).all(userId);
+     FROM orders ${where} ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`
+  ).all(...params, limit ?? -1, offset ?? 0);
+
+  return { orders, total };
 }
 
 function getOrderItems(orderId) {

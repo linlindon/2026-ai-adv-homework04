@@ -284,3 +284,65 @@ describe('Orders API - coupon', () => {
     expect(res.status).toBe(400);
   });
 });
+
+describe('Orders API - list filter and paging', () => {
+  let token;
+
+  const list = (query = '') => request(app)
+    .get(`/api/orders${query}`)
+    .set('Authorization', `Bearer ${token}`);
+
+  beforeAll(async () => {
+    ({ token } = await registerUser());
+    const prodRes = await request(app).get('/api/products');
+    const productId = prodRes.body.data.products[0].id;
+    const created = [];
+    for (let i = 0; i < 3; i++) {
+      await request(app).post('/api/cart').set('Authorization', `Bearer ${token}`).send({ productId, quantity: 1 });
+      const res = await request(app)
+        .post('/api/orders')
+        .set('Authorization', `Bearer ${token}`)
+        .send({
+          recipientName: 'T', recipientEmail: 't@example.com', recipientAddress: 'Taipei',
+          shippingMethod: 'home_delivery', isRemoteArea: false, isExpress: false
+        });
+      created.push(res.body.data.id);
+    }
+    await request(app)
+      .patch(`/api/orders/${created[0]}/pay`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ action: 'success' });
+  });
+
+  it('預設第 1 頁、每頁 10 筆並含 pagination', async () => {
+    const res = await list();
+    expect(res.status).toBe(200);
+    expect(res.body.data.pagination).toEqual({ page: 1, limit: 10, total: 3, totalPages: 1 });
+    expect(res.body.data.orders).toHaveLength(3);
+  });
+
+  it('status 篩選只回傳符合狀態的訂單', async () => {
+    const res = await list('?status=paid');
+    expect(res.status).toBe(200);
+    expect(res.body.data.orders).toHaveLength(1);
+    expect(res.body.data.orders[0].status).toBe('paid');
+    expect(res.body.data.pagination.total).toBe(1);
+  });
+
+  it('分頁：limit=2 第 2 頁剩 1 筆，limit 超過 50 以 50 計', async () => {
+    const page2 = await list('?page=2&limit=2');
+    expect(page2.body.data.orders).toHaveLength(1);
+    expect(page2.body.data.pagination).toEqual({ page: 2, limit: 2, total: 3, totalPages: 2 });
+
+    const capped = await list('?limit=100');
+    expect(capped.body.data.pagination.limit).toBe(50);
+  });
+
+  it('不合法的 status、page、limit 回傳 400', async () => {
+    for (const q of ['?status=unknown', '?status=', '?page=0', '?page=1.5', '?limit=-1', '?limit=abc']) {
+      const res = await list(q);
+      expect(res.status, q).toBe(400);
+      expect(res.body.data).toBeNull();
+    }
+  });
+});

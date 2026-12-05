@@ -344,13 +344,47 @@
         }
       },
       "get": {
-        "summary": "自己的訂單列表",
+        "summary": "自己的訂單列表（支援狀態篩選與分頁，新到舊排序）",
         "tags": [
           "Orders"
         ],
         "security": [
           {
             "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "query",
+            "name": "status",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "pending",
+                "paid",
+                "failed"
+              ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "description": "每頁筆數，預設 10，超過 50 以 50 計",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 50,
+              "default": 10
+            }
           }
         ],
         "responses": {
@@ -402,6 +436,23 @@
                               }
                             }
                           }
+                        },
+                        "pagination": {
+                          "type": "object",
+                          "properties": {
+                            "page": {
+                              "type": "integer"
+                            },
+                            "limit": {
+                              "type": "integer"
+                            },
+                            "total": {
+                              "type": "integer"
+                            },
+                            "totalPages": {
+                              "type": "integer"
+                            }
+                          }
                         }
                       }
                     },
@@ -416,6 +467,9 @@
                 }
               }
             }
+          },
+          "400": {
+            "description": "status 不在允許值內，或 page、limit 不是正整數"
           }
         }
       }

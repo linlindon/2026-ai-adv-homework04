@@ -17,7 +17,39 @@ function parsePositiveInteger(value) {
   return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
 }
 
+const ORDER_STATUSES = Object.freeze(['pending', 'paid', 'failed']);
+const DEFAULT_PAGE_LIMIT = 10;
+const MAX_PAGE_LIMIT = 50;
+
+/**
+ * Validate and normalize the member order-list query (status, page, limit).
+ * limit above MAX_PAGE_LIMIT is capped; other bad values are rejected.
+ */
+function parseOrderListQuery({ status, page, limit } = {}) {
+  if (status !== undefined && !ORDER_STATUSES.includes(status)) {
+    return { valid: false, message: 'status 必須為 pending、paid 或 failed' };
+  }
+
+  const parsedPage = page === undefined ? 1 : parsePositiveInteger(page);
+  if (parsedPage === null) {
+    return { valid: false, message: 'page 必須為正整數' };
+  }
+
+  const parsedLimit = limit === undefined ? DEFAULT_PAGE_LIMIT : parsePositiveInteger(limit);
+  if (parsedLimit === null) {
+    return { valid: false, message: 'limit 必須為正整數' };
+  }
+
+  return {
+    valid: true,
+    status,
+    page: parsedPage,
+    limit: Math.min(parsedLimit, MAX_PAGE_LIMIT)
+  };
+}
+
 module.exports = {
+  parseOrderListQuery,
   isNonEmptyString,
   isOptionalString,
   parsePositiveInteger
