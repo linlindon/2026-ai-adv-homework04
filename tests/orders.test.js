@@ -205,3 +205,52 @@ describe('Orders API', () => {
     expect(again.body).toHaveProperty('error', 'INVALID_STATUS');
   });
 });
+
+describe('Orders API - coupon', () => {
+  let token;
+  let productId;
+
+  beforeEach(async () => {
+    ({ token } = await registerUser());
+    const prodRes = await request(app).get('/api/products');
+    productId = prodRes.body.data.products[0].id;
+    await request(app)
+      .post('/api/cart')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ productId, quantity: 1 });
+  });
+
+  const order = (extra = {}) => request(app)
+    .post('/api/orders')
+    .set('Authorization', `Bearer ${token}`)
+    .send({
+      recipientName: 'Test',
+      recipientEmail: 'test@example.com',
+      recipientAddress: 'Taipei',
+      shippingMethod: 'home_delivery',
+      isRemoteArea: false,
+      isExpress: false,
+      ...extra
+    });
+
+  it('無效優惠碼回傳 400 且購物車保留', async () => {
+    const res = await order({ couponCode: 'NOPE' });
+    expect(res.status).toBe(400);
+    expect(res.body.data).toBeNull();
+
+    const cart = await request(app).get('/api/cart').set('Authorization', `Bearer ${token}`);
+    expect(cart.body.data.items).toHaveLength(1);
+  });
+
+  it('未帶優惠碼時 discount 為 0、coupon_code 為 null', async () => {
+    const res = await order();
+    expect(res.status).toBe(201);
+    expect(res.body.data.discount).toBe(0);
+    expect(res.body.data.coupon_code).toBeNull();
+  });
+
+  it('couponCode 型別錯誤回傳 400', async () => {
+    const res = await order({ couponCode: 123 });
+    expect(res.status).toBe(400);
+  });
+});
