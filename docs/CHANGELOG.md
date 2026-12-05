@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+### Added
+- 結帳優惠碼：新增 `src/utils/coupon.js`（FLOWER100、SPRING10、SUMMER50 已失效）；`POST /api/orders` 接受選填 `couponCode`，訂單新增 `coupon_code`、`discount` 欄位，回應與 `GET /api/orders/:id` 皆回傳；無效優惠碼回 400 `INVALID_COUPON`
+
+### Fixed
+- 免運門檻改為「小計 ≥ 1,500 元」（原為 > 1,500），並啟用 `shipping.test.js` 被跳過的邊界測試
+
 ### Changed
 - 抽出 `src/services/orderService.js`（訂單查詢、序列化與建單 transaction）與 `src/services/paymentService.js`（QueryTradeInfo 結果判斷與付款狀態更新）
 - 新增 `src/utils/validators.js` 統一路由輸入驗證；Shipping 模組改以規則表描述，單元測試改為 table-driven
