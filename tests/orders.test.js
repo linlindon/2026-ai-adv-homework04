@@ -249,6 +249,36 @@ describe('Orders API - coupon', () => {
     expect(res.body.data.coupon_code).toBeNull();
   });
 
+  it('成功使用優惠碼：折扣、運費與總額正確，並存入訂單', async () => {
+    const { calculateCoupon } = require('../src/utils/coupon');
+    const { calculateShipping } = require('../src/utils/shipping');
+    const prodRes = await request(app).get('/api/products');
+    const subtotal = prodRes.body.data.products[0].price;
+    const expectedDiscount = calculateCoupon({ subtotal, couponCode: 'SPRING10' }).discount;
+    const expectedShipping = calculateShipping({
+      subtotal: subtotal - expectedDiscount, method: 'home_delivery'
+    }).shippingFee;
+
+    const res = await order({ couponCode: 'spring10' });
+    expect(res.status).toBe(201);
+    expect(res.body.data).toMatchObject({
+      subtotal,
+      discount: expectedDiscount,
+      coupon_code: 'SPRING10',
+      shipping_fee: expectedShipping,
+      total_amount: subtotal - expectedDiscount + expectedShipping
+    });
+
+    const detail = await request(app)
+      .get(`/api/orders/${res.body.data.id}`)
+      .set('Authorization', `Bearer ${token}`);
+    expect(detail.body.data).toMatchObject({
+      discount: expectedDiscount,
+      coupon_code: 'SPRING10',
+      total_amount: subtotal - expectedDiscount + expectedShipping
+    });
+  });
+
   it('couponCode 型別錯誤回傳 400', async () => {
     const res = await order({ couponCode: 123 });
     expect(res.status).toBe(400);
